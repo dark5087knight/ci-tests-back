@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOCKER_REGISTRY: ${{ vars.DOCKER_REGISTRY }}
+  DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+
+jobs:
+  init:
+    name: "init"
+    runs-on: ${{ vars.UBUNTU_RUNNER }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: "setup docker vars"
+        id: docker_vars
+        run: |
+          DOCKER_TAG="$(git describe --always --dirty --tags)-test"
+          DOCKER_IMAGE="$(printf '%s' ${{ github.event.repository.name }} | tr '[:upper:]' '[:lower:]')"
+          echo "DOCKER_TAG=$DOCKER_TAG" >> "$GITHUB_OUTPUT"
+          echo "DOCKER_IMAGE=$DOCKER_IMAGE" >> "$GITHUB_OUTPUT"
+
+      - name: "Debug docker vars"
+        run: |
+          echo "DOCKER_TAG: ${{ steps.docker_vars.outputs.DOCKER_TAG }}"
+          echo "DOCKER_IMAGE: ${{ steps.docker_vars.outputs.DOCKER_IMAGE }}"
+
+    outputs:
+      docker_tag: ${{ steps.docker_vars.outputs.DOCKER_TAG }}
+      docker_image: ${{ steps.docker_vars.outputs.DOCKER_IMAGE }}
+
+  test:
+    name: "test"
+    needs: init
+    runs-on: ${{ vars.UBUNTU_RUNNER }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  build:
+    needs: [init, test]
+    uses: ./.github/workflows/build.yml
+    with:
+      image: ${{ needs.init.outputs.docker_image }}
+      tag: ${{ needs.init.outputs.docker_tag }}
+    secrets: inherit
+  publish:
+    needs: [init, test, build]
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/publish.yml
+    with:
+      image: ${{ needs.init.outputs.docker_image }}
+      src-tag: ${{ needs.init.outputs.docker_tag }}
+    secrets: inherit
