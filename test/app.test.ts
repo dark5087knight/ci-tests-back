@@ -8,6 +8,7 @@ import type { Database } from "../src/db.js";
 // Real HTTP handlers with a small injected database double, not PostgreSQL integration tests.
 const config = readConfig({
   DATABASE_URL: "postgresql://unused/test",
+  CORS_ORIGINS: "http://127.0.0.1:3000,http://localhost:3000",
   NODE_ENV: "development",
   ENABLE_LAB_ENDPOINTS: "true",
 });
@@ -226,7 +227,11 @@ test("all diagnostic endpoints are disabled by default and outside development",
         ])
           assert.equal((await fetch(`${base}/api/${path}`)).status, 404);
       },
-      readConfig({ DATABASE_URL: "postgresql://unused/test", ...env }),
+      readConfig({
+        DATABASE_URL: "postgresql://unused/test",
+        CORS_ORIGINS: "http://127.0.0.1:3000,http://localhost:3000",
+        ...env,
+      }),
     );
   }
 });
@@ -254,4 +259,41 @@ test("CORS permits explicit origins and exposes instance header", async () => {
     assert.equal(rejected.status, 403);
     assert.equal(rejected.headers.get("access-control-allow-origin"), null);
   });
+});
+test("readConfig requires DATABASE_URL and CORS_ORIGINS and defaults optional env vars", () => {
+  const withDefaults = readConfig({
+    DATABASE_URL: " postgresql://user:pass@127.0.0.1:5432/app ",
+    CORS_ORIGINS: " http://127.0.0.1:3000 , http://localhost:3000 ",
+    PORT: "",
+    HOST: "",
+    INSTANCE_ID: "",
+    APP_NAME: "",
+  });
+  assert.equal(withDefaults.databaseUrl, "postgresql://user:pass@127.0.0.1:5432/app");
+  assert.deepEqual(withDefaults.corsOrigins, [
+    "http://127.0.0.1:3000",
+    "http://localhost:3000",
+  ]);
+  assert.equal(withDefaults.port, 4000);
+  assert.equal(withDefaults.host, "127.0.0.1");
+  assert.equal(withDefaults.instanceId, "backend-a");
+  assert.equal(withDefaults.appName, "task-api");
+  assert.equal(withDefaults.labEnabled, false);
+
+  assert.throws(
+    () => readConfig({ CORS_ORIGINS: "http://localhost:3000" }),
+    /DATABASE_URL is required/,
+  );
+  assert.throws(
+    () => readConfig({ DATABASE_URL: "   ", CORS_ORIGINS: "http://localhost:3000" }),
+    /DATABASE_URL is required/,
+  );
+  assert.throws(
+    () => readConfig({ DATABASE_URL: "postgresql://unused/test" }),
+    /CORS_ORIGINS is required/,
+  );
+  assert.throws(
+    () => readConfig({ DATABASE_URL: "postgresql://unused/test", CORS_ORIGINS: " , " }),
+    /CORS_ORIGINS is required/,
+  );
 });

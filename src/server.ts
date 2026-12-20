@@ -1,4 +1,3 @@
-import "dotenv/config";
 import { readConfig } from "./config.js";
 import { createPool } from "./db.js";
 import { createApp, createLogger } from "./app.js";
