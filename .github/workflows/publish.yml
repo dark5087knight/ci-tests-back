@@ -50,3 +50,6 @@ jobs:
           max_attempts: 5
           command: |
             docker push "$PUBLISH_IMAGE:$IMAGE_TAG" && docker push "$PUBLISH_IMAGE:latest"
+      - name: "clean up images"
+        run: |
+          docker rmi -f "$PUBLISH_IMAGE:$IMAGE_TAG" "$PUBLISH_IMAGE:latest" "$IMAGE_NAME:${{ inputs.src-tag }}"
