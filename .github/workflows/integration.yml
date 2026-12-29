@@ -1,0 +1,116 @@
+name: integration-testing
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: "Docker image name"
+        required: true
+        type: string
+      tag:
+        description: "Docker image tag"
+        required: true
+        type: string
+
+env:
+  DOCKER_REGISTRY: ${{ vars.DOCKER_REGISTRY }}
+  DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+  DB_USER: ${{ secrets.DB_USER }}
+  DB_PASSWORD: ${{ secrets.DB_PASS }}
+  DB_NAME: ${{ vars.DB_NAME }}
+  DB_CONTAINER: integration-db-${{ github.run_id }}-${{ github.run_attempt }}
+  BACKEND_CONTAINER: backend-${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  setup-db:
+    name: "setup-db"
+    runs-on: ${{ vars.UBUNTU_RUNNER }}
+    steps:
+      - name: "setup database container"
+        run: |
+          docker run -d \
+            --rm \
+            --name "$DB_CONTAINER" \
+            -e POSTGRES_USER="$DB_USER" \
+            -e POSTGRES_PASSWORD="$DB_PASSWORD" \
+            -e POSTGRES_DB="$DB_NAME" \
+            postgres:15.3
+
+      - name: Wait for PostgreSQL
+        run: |
+          for attempt in {1..30}; do
+            if docker exec "$DB_CONTAINER" pg_isready -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::PostgreSQL did not become ready"
+          exit 1
+
+      - name: Get container IP
+        id: get_container_ip
+        run: |
+          CONTAINER_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$DB_CONTAINER")
+          echo "DB_CONTAINER_IP=$CONTAINER_IP" >> "$GITHUB_OUTPUT"
+          echo "Container IP is $CONTAINER_IP"
+    outputs:
+      DB_CONTAINER_IP: ${{ steps.get_container_ip.outputs.DB_CONTAINER_IP }}
+
+  setup-app:
+    name: "setup backend container"
+    needs: setup-db
+    runs-on: ${{ vars.UBUNTU_RUNNER }}
+    steps:
+      - name: "setup backend container"
+        env:
+          DB_IP: ${{ needs.setup-db.outputs.DB_CONTAINER_IP }}
+          IMAGE: ${{ inputs.image }}:${{ inputs.tag }}
+        run: |
+          docker run -d \
+            --name "$BACKEND_CONTAINER" \
+            -e CORS_ORIGINS="*" \
+            -e DATABASE_URL="postgresql://$DB_USER:$DB_PASSWORD@$DB_IP:5432/$DB_NAME" \
+            "$IMAGE"
+
+      - name: Get container IP
+        id: get_container_ip
+        run: |
+          CONTAINER_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$BACKEND_CONTAINER")
+          echo "BACKEND_CONTAINER_IP=$CONTAINER_IP" >> "$GITHUB_OUTPUT"
+          echo "Container IP is $CONTAINER_IP"
+    outputs:
+      BACKEND_CONTAINER_IP: ${{ steps.get_container_ip.outputs.BACKEND_CONTAINER_IP }}
+
+  run-tests:
+    name: "run-tests"
+    needs: setup-app
+    runs-on: ${{ vars.UBUNTU_RUNNER }}
+    env:
+      BACKEND_IP: ${{ needs.setup-app.outputs.BACKEND_CONTAINER_IP }}
+      PORT: 4000
+    steps:
+      - name: checkout code
+        uses: actions/checkout@v6
+
+      - name: Execute SQL script
+        run: |
+          docker exec -i "$DB_CONTAINER" \
+            psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 \
+            < i-test/seed.sql
+
+      - name: Wait for the backend
+        run: |
+          curl -fsS --retry 15 --retry-delay 2 --retry-connrefused \
+            --max-time 5 --retry-max-time 60 \
+            -o /dev/null "http://$BACKEND_IP:$PORT/api/tasks"
+
+      - name: Run integration tests
+        run: bash i-test/test.sh -b "$BACKEND_IP"
+
+  cleanup:
+    needs: [setup-db, setup-app, run-tests]
+    if: always()
+    runs-on: ${{ vars.UBUNTU_RUNNER }}
+    steps:
+      - name: Remove integration containers
+        run: docker rm -f "$BACKEND_CONTAINER" "$DB_CONTAINER"
