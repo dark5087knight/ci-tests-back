@@ -114,5 +114,3 @@ jobs:
     steps:
       - name: Remove integration containers
         run: docker rm -f "$BACKEND_CONTAINER" "$DB_CONTAINER"
-      - name: Remove integration images
-        run: docker rmi -f "${{ inputs.image }}:${{ inputs.tag }}"
