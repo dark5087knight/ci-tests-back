@@ -51,6 +51,7 @@ jobs:
           command: |
             docker push "$PUBLISH_IMAGE:$IMAGE_TAG" && docker push "$PUBLISH_IMAGE:latest"
       - name: "clean up images"
+        env:
+          IMAGE_TAG: ${{ steps.retag.outputs.new_tag }}
         run: |
-          echo "imaeg name is $IMAGE_NAME:$IMAGE_TAG and $PUBLISH_IMAGE:$IMAGE_TAG"
           docker rmi -f "$IMAGE_NAME:$IMAGE_TAG" "$PUBLISH_IMAGE:latest" "$IMAGE_NAME:${{ inputs.src-tag }}"
